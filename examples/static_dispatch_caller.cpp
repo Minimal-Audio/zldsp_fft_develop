@@ -5,28 +5,22 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
-#include <new>
 #include <span>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <hwy/aligned_allocator.h>
+
 #include "zldsp_fft_cfft.hpp"
 #include "zldsp_fft_rfft.hpp"
 
-template <typename F, std::size_t alignment>
-struct AlignedDelete {
-    void operator()(F* ptr) const noexcept {
-        ::operator delete(ptr, std::align_val_t{alignment});
-    }
-};
-
 // scratch for one plan transform at a time: get_scratch_size() elements, aligned to kScratchAlignment bytes
 template <typename F, typename Plan>
-std::unique_ptr<F[], AlignedDelete<F, Plan::kScratchAlignment>> make_scratch(const Plan& plan) {
-    const std::size_t bytes = std::max<std::size_t>(1, plan.get_scratch_size()) * sizeof(F);
-    return std::unique_ptr<F[], AlignedDelete<F, Plan::kScratchAlignment>>(
-        static_cast<F*>(::operator new(bytes, std::align_val_t{Plan::kScratchAlignment})));
+hwy::AlignedFreeUniquePtr<F[]> make_scratch(const Plan& plan) {
+    static_assert(Plan::kScratchAlignment <= HWY_ALIGNMENT);
+    // Highway does not allocate zero elements
+    return hwy::AllocateAligned<F>(std::max<std::size_t>(1, plan.get_scratch_size()));
 }
 
 // runs every API of a CFFT, or of a CFFTPlan when given its scratch
@@ -106,7 +100,7 @@ void run_rfft(FFT& rfft, const std::size_t order, Scratch... scratch) {
 }
 
 // one read-only plan shared by several threads, each with its own scratch; true if every thread
-// reproduces the single-threaded result exactly
+// reproduces the RFFT result exactly
 template <typename F>
 bool check_shared_rfft_plan(const std::size_t order) {
     using Complex = std::complex<F>;
@@ -126,8 +120,10 @@ bool check_shared_rfft_plan(const std::size_t order) {
     std::vector<Complex> reference_spectrum(fft_size / 2 + 1);
     std::vector<F> reference_output(fft_size);
     {
-        auto scratch = make_scratch<F>(plan);
-        transform(reference_spectrum, reference_output, {scratch.get(), plan.get_scratch_size()});
+        zldsp::fft::RFFT<F> rfft(order);
+        std::vector<F> time = input;
+        rfft.forward(time.data(), reference_spectrum.data());
+        rfft.backward(reference_spectrum.data(), reference_output.data());
     }
 
     static constexpr std::size_t kNumThreads = 4;
