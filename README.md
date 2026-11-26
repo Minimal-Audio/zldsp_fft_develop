@@ -1,12 +1,10 @@
 # zldsp::fft (develop)
 
-Development, benchmarking, and analysis repository for `zldsp::fft`.
-
-If you want to use `zldsp::fft` in your project, please refer to [zldsp_fft](https://github.com/ZL-Audio/zldsp_fft).
+Development, benchmarking, and analysis repository for `zldsp::fft`. To use the library in a project, see [zldsp_fft](https://github.com/ZL-Audio/zldsp_fft).
 
 ## Usage
 
-Requirements: `Clang` (`AppleClang 16+` or `LLVM/Clang 17+`), `CMake` (`3.20+`), and `Ninja`. On Windows, run from a Visual Studio developer shell.
+Requirements: `Clang` (`AppleClang 16+` or `LLVM/Clang 17+`), `CMake` (`3.25+`), and `Ninja`. On Windows, run from a Visual Studio developer shell.
 
 ```console
 git clone https://github.com/ZL-Audio/zldsp_fft_develop
@@ -14,7 +12,7 @@ cd zldsp_fft_develop
 git submodule update --init
 ```
 
-All benchmarks run through a single CLI (`1 <= n0 <= n1 <= 30`, FFT size `N = 2^order`):
+Run all benchmarks via a single CLI (`1 <= n0 <= n1 <= 30`, FFT size `N = 2^order`):
 
 ```console
 python3 benchmark/run.py <accuracy|throughput|compare> <cfft|rfft> <n0> <n1> [options]
@@ -25,23 +23,24 @@ python3 benchmark/run.py <accuracy|throughput|compare> <cfft|rfft> <n0> <n1> [op
 - `--double`: Use `double` precision (default: `float`).
 - `--avx2` / `--sse2`: Select x86 SIMD target (default: SSE4.2 on x86; ARM uses NEON).
 - `--apis`: Test all `zldsp::fft` layouts and APIs (AoS/SoA, `forward_sqr_mag`, RFFT `convolve`).
-- `--repeats <k>`: Repetition count for accuracy inputs (`3`), throughput measurements (`3`), or paired comparison runs (`6`).
-- `--artifacts-dir <dir>`: Directory for build artifacts and temporary files (default: `<repo>/build_fft` for accuracy/throughput, system temporary directory for comparisons).
-- `--json <file>`: Save detailed results to a JSON file.
+- `--repeats <k>`: Repetitions for random accuracy signals (`3`), throughput timings (`3`), or paired comparisons (`6`).
+- `--artifacts-dir <dir>`: Build/temp directory (default: `<repo>/build_fft`, or system temp directory for `compare`).
+- `--json <file>`: Write structured results to JSON.
 
 ### Accuracy
 
+Default library accuracy requires **Python 3.10+** and `python-flint` (`--apis` does not):
+
 ```console
+python3 -m pip install --only-binary=:all: -r benchmark/requirements-accuracy.txt
 python3 benchmark/run.py accuracy cfft 2 20
-python3 benchmark/run.py accuracy rfft 2 20 --double
-python3 benchmark/run.py accuracy cfft 2 20 --apis
 python3 benchmark/run.py accuracy rfft 2 20 --apis --double
+python3 -m unittest discover -s benchmark -p test_flint_reference.py -v
 ```
 
-- **Library agreement (default)**: Compares `fftw3_estimate`, `kfr`, and `zldsp` (plus `vdsp` on macOS and `ipp` if installed) against their component-wise median, and verifies normalized round trips.
-- **API consistency (`--apis`)**: Validates all `zldsp` AoS/SoA layouts, `forward_sqr_mag`, and `convolve` overloads against the reference AoS path and direct DFT.
-- **Metrics**: Reports worst relative RMSE and maximum absolute error across deterministic and random test signals. Fails if relative RMSE exceeds `--threshold` (`2e-5` for `float`, `2e-12` for `double`).
-- **Scaling**: `zldsp` backward RFFT yields `(N/2) * input`, so RFFT round trips scale by `2/N` (`1/N` for CFFT).
+- **Library accuracy (default)**: Streams exact `binary64` samples from `fftw3_estimate`, `kfr`, and `zldsp` to compare against arbitrary-precision FLINT/Arb DFTs (`192`/`384`/`768`-bit ball arithmetic with relative uncertainty `<= min(2^-80, threshold/1024)`), and checks normalized round trips (`1/N` for CFFT; `2/N` for `zldsp` RFFT since backward scales by `N/2`).
+- **API consistency (`--apis`)**: Validates all `zldsp` AoS/SoA layouts, `forward_sqr_mag`, and `convolve` overloads against the AoS reference path and small direct DFTs.
+- **Metrics**: Reports worst relative RMSE and max absolute error (conservative upper bounds including reference uncertainty in library mode) across deterministic and random signals; fails above `--threshold` (`2e-5` for `float`, `2e-12` for `double`).
 
 ### Throughput
 
@@ -53,14 +52,9 @@ python3 benchmark/run.py throughput cfft 5 20 --all-libraries --double
 python3 benchmark/run.py throughput rfft 5 20 --apis
 ```
 
-- **Target selection** (default: `zldsp`):
-  - `--libraries <lib ...>`: Benchmark specific backends.
-  - `--standard-libraries`: Benchmark available standard backends (`zldsp`, `kfr`, `pffft`, plus `vdsp`, `ipp`, `armpl`, `armpl_estimate` when installed).
-  - `--all-libraries`: `--standard-libraries` plus `fftw3` and `fftw3_estimate`.
-  - `--apis`: Benchmark all `zldsp` AoS/SoA layouts, `forward_sqr_mag`, and fused vs. separate convolution.
-- **Measurement**: Plans and buffers are reused across repetitions, timing only transform execution. Memory is freed between transform sizes to keep peak usage low.
-- **Duration**: By default, measurement time scales exponentially from `--min-time0` (0.5s at `n0`) to `--min-time1` (5s at `n1`) per repetition. Use `--min-time <seconds>` for a fixed duration across all orders.
-- **Builds**: Selected backends are compiled before benchmarking. Use `--build-only` to compile without measuring, or `--skip-build` to benchmark existing binaries.
+- **Targets** (default: `zldsp`): `--libraries <lib ...>`, `--standard-libraries` (`zldsp`, `kfr`, `pffft`, plus installed `vdsp`, `ipp`, `armpl`, `armpl_estimate`), `--all-libraries` (adds `fftw3`, `fftw3_estimate`), or `--apis` (all `zldsp` layouts, `forward_sqr_mag`, and fused vs. separate `convolve`).
+- **Measurement**: Reuses plans and buffers to time only transforms (using native split/unordered formats for vDSP and PFFFT), runs all selected targets at each order before advancing, and frees buffers between orders.
+- **Timing & builds**: Per-repetition duration scales exponentially from `--min-time0` (`0.5`s at `n0`) to `--min-time1` (`5`s at `n1`), or fixed via `--min-time <s>`. Use `--build-only` or `--skip-build` to decouple building from timing.
 - **Metrics**: Reports nominal **MFLOPS** from median single-call times across `--repeats` runs (`5*N*log2(N)` for CFFT, `2.5*N*log2(N)` for RFFT).
 
 ### Comparing Git Revisions
@@ -70,24 +64,30 @@ python3 benchmark/run.py compare cfft 5 20 --repeats 6
 python3 benchmark/run.py compare rfft 5 20 --apis --current HEAD --previous HEAD^
 ```
 
-Compares performance between two git revisions (`--current`, default `HEAD`; `--previous`, default `HEAD^`). Alternates execution across `--repeats` paired runs and reports median times, speedup ratios (`> 1` is faster), percentage changes, and MAD.
+Alternates `--current` (default `HEAD`) and `--previous` (default `HEAD^`) across `--repeats` paired runs, reporting median times, speedup ratios (`> 1` is faster), percentage changes, and MAD.
 
 ### Supported Backends
 
-`zldsp`, `fftw3`, `fftw3_estimate`, `kfr`, `pffft`, `vdsp`, `vdsp_stride_2`, `ipp`, `armpl`, `armpl_estimate`.
-
-- `fftw3` and `armpl` use `FFTW_MEASURE`; `*_estimate` variants use `FFTW_ESTIMATE`.
-- Set `ARMPL_DIR` for Arm Performance Libraries, and `IPP_ROOT` for Intel IPP installations outside default paths.
+`zldsp`, `fftw3`, `fftw3_estimate`, `kfr`, `pffft`, `vdsp`, `ipp`, `armpl`, `armpl_estimate` (`fftw3` and `armpl` use `FFTW_MEASURE`; `*_estimate` use `FFTW_ESTIMATE`). Set `ARMPL_DIR` or `IPP_ROOT` for non-default installations.
 
 ## Use `zldsp::fft` in another project
 
+`zldsp::fft` is a C++20 header-only library built on Google Highway (`hwy`), supporting fixed-width 128-bit and 256-bit SIMD targets:
+
+- **Static Dispatch**: Compile for a single fixed SIMD target (`zldsp::fft::CFFT<F>`, `zldsp::fft::RFFT<F>`) with direct calls.
+- **Caller-owned Dynamic Dispatch**: Compile multiple SIMD targets in a single translation unit via `<hwy/foreach_target.h>` and dispatch at plan creation. Recommended for **GCC and Clang** (`clang++` / `clang-cl`).
+- **Separately Compiled Dispatch**: Compile each x86-64 SIMD backend (`SSE2`, `SSE4`, `AVX2`) as a separate object library with dedicated ISA flags and dispatch at plan creation. Recommended for **MSVC** (and supported on GCC/Clang).
+
+> [!IMPORTANT]
+> Twiddle initialization relies on scoped pragmas to preserve intermediate IEEE 754 rounding. On **Clang / AppleClang / `clang-cl`**, do not use plain `-ffp-contract=fast` (or `-ffast-math` / `/fp:fast` without override), which can fuse operations in the LLVM backend despite local pragmas; use `-ffp-contract=fast-honor-pragmas` (or `/clang:-ffp-contract=fast-honor-pragmas` on `clang-cl`) instead. See [`tools/twiddle/README.md`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/tools/twiddle/README.md#compiler-settings) for details.
+
 ### Static Dispatch
+
+Include [`zldsp_fft_cfft.hpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/zldsp_fft/zldsp_fft_cfft.hpp) / [`zldsp_fft_rfft.hpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/zldsp_fft/zldsp_fft_rfft.hpp), define `HWY_COMPILE_ONLY_STATIC`, and select the target ISA with compiler flags:
 
 ```cmake
 target_compile_definitions(my_static_target PRIVATE HWY_COMPILE_ONLY_STATIC)
 ```
-
-Use compiler flags to select a static SIMD target:
 
 | SIMD Target | GCC/Clang                         | MSVC             |
 | ----------- | --------------------------------- | ---------------- |
@@ -96,19 +96,36 @@ Use compiler flags to select a static SIMD target:
 | AVX2        | `-march=x86-64-v3 -maes -mpclmul` | `/arch:AVX2`     |
 | NEON        | `-march=armv8-a+simd`             | `/arch:armv8.0`  |
 
-See [`static_dispatch_caller`](examples/static_dispatch_caller.cpp) for CFFT and RFFT examples.
+See [`static_dispatch_caller.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/static_dispatch_caller.cpp) for complete examples.
 
 ### Caller-owned Dynamic Dispatch
 
-An x86 application can restrict dynamic targets (for example, enabling only SSE2 and AVX2):
+Re-include [`zldsp_fft_cfft-inl.hpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/zldsp_fft/zldsp_fft_cfft-inl.hpp) and [`zldsp_fft_rfft-inl.hpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/zldsp_fft/zldsp_fft_rfft-inl.hpp) with `<hwy/foreach_target.h>` in a wrapper translation unit to instantiate `zldsp::fft::HWY_NAMESPACE::CFFT<F>` / `RFFT<F>` per target and dispatch plan creation with `HWY_DYNAMIC_DISPATCH`.
+
+Because `zldsp::fft` only supports 128-bit and 256-bit fixed-width SIMD, you must define `HWY_DISABLED_TARGETS` to disable unsupported targets (such as AVX-512 or SVE) and compile for your oldest supported baseline (e.g., `-march=x86-64` for SSE2):
 
 ```cmake
 target_compile_definitions(my_dynamic_target PRIVATE "HWY_DISABLED_TARGETS=~(HWY_SSE2|HWY_AVX2)")
 ```
 
-Compile this target for the oldest supported baseline (e.g. `-march=x86-64` for SSE2).
+See [`dynamic_dispatch_wrapper.hpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/dynamic_dispatch_wrapper.hpp), [`dynamic_dispatch_wrapper.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/dynamic_dispatch_wrapper.cpp), and [`dynamic_dispatch_caller.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/dynamic_dispatch_caller.cpp).
 
-See [`wrapper`](examples/dynamic_dispatch_wrapper.cpp), [`interface`](examples/dynamic_dispatch_wrapper.hpp), and [`dynamic_dispatch_caller`](examples/dynamic_dispatch_caller.cpp) for complete examples.
+> [!WARNING]
+> MSVC may cause **severe performance degradation** when the dispatch target is AVX2 and the baseline is SSE2. Use **Separately Compiled Dispatch** for runtime dispatch with MSVC.
+
+### Separately Compiled Dispatch
+
+With Highway available as the `hwy` target, [`separate_dispatch.cmake`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/separate_dispatch.cmake) compiles [`dynamic_dispatch_wrapper.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/dynamic_dispatch_wrapper.cpp) once per x86-64 backend with `HWY_COMPILE_ONLY_STATIC` and matching ISA flags, then links them into `zldsp_fft_separate_dispatch`:
+
+```cmake
+set(ZLDSP_FFT_SEPARATE_TARGETS SSE2 SSE4 AVX2)
+include(path/to/zldsp_fft_develop/examples/separate_dispatch.cmake)
+target_link_libraries(my_separate_target PRIVATE zldsp_fft_separate_dispatch)
+```
+
+- **Backends**: Choose from `SSE2`, `SSE4`, and `AVX2` (`SSE4` is not supported by MSVC). Include `SSE2` for a baseline fallback; plan creation throws `std::runtime_error` if no compiled backend supports the CPU.
+- **Build settings**: The helper sets ISA flags only on the per-backend object libraries; your application, `hwy`, and the dispatcher inherit your own baseline, optimization, PIC, and IPO settings.
+- **Integration**: Link `zldsp_fft_separate_dispatch` instead of compiling [`dynamic_dispatch_wrapper.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/dynamic_dispatch_wrapper.cpp) directly. See [`separate_dispatch_wrapper.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/separate_dispatch_wrapper.cpp), [`dynamic_dispatch_wrapper.hpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/dynamic_dispatch_wrapper.hpp), and [`dynamic_dispatch_caller.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/examples/dynamic_dispatch_caller.cpp).
 
 ### Shared Plans and Caller-provided Scratch
 
@@ -125,12 +142,10 @@ The scratch can live anywhere, including the stack. Its size depends on the SIMD
 
 ## License
 
-zldsp_fft is licensed under the Apache-2.0 license ([LICENSE.md](LICENSE.md)).
+`zldsp_fft` is licensed under the Apache-2.0 license ([LICENSE.md](https://github.com/ZL-Audio/zldsp_fft_develop/blob/main/LICENSE.md)). External submodules retain their respective licenses:
 
-External libraries (submodules) retain their respective licenses:
-
-- FFTW3: `fftw3_impl/fftw3` (GPL-2.0 license)
-- KFR: `kfr_impl/kfr` (GPL-2.0 license)
-- pffft: `pffft_impl/pffft` (BSD-like license)
-- Google benchmark: `google/benchmark` (Apache-2.0 license)
-- Google highway: `google/highway` (Apache-2.0 license)
+- FFTW3: `fftw3_impl/fftw3` (GPL-2.0)
+- KFR: `kfr_impl/kfr` (GPL-2.0)
+- PFFFT: `pffft_impl/pffft` (BSD-like)
+- Google Benchmark: `google/benchmark` (Apache-2.0)
+- Google Highway: `google/highway` (Apache-2.0)
