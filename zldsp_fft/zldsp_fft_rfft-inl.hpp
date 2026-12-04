@@ -28,7 +28,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
     template <typename F>
     class RFFTPlan {
         static_assert(std::is_same_v<F, float> || std::is_same_v<F, double>,
-                      "zldsp::fft::RFFT supports float and double");
+                      "zldsp::fft::RFFTPlan supports float and double");
         static_assert(!HWY_HAVE_SCALABLE, "zldsp::fft requires a fixed-width Highway target");
 
         using TargetTag = hwy::HWY_NAMESPACE::ScalableTag<F>;
