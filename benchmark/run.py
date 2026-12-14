@@ -35,8 +35,8 @@ DISPLAY_NAMES = {
     "pffft": "PFFFT", "vdsp": "vDSP", "ipp": "IPP",
     "armpl": "ArmPL measure", "armpl_estimate": "ArmPL estimate",
     "aos_aos": "AoS->AoS", "aos_soa": "AoS->SoA", "soa_aos": "SoA->AoS", "soa_soa": "SoA->SoA",
-    "real_aos": "real->AoS", "real_soa": "real->SoA", "real_power": "real->power",
-    "aos_real": "AoS->real", "soa_real": "SoA->real", "aos": "AoS",
+    "real_aos": "real->AoS", "real_soa": "real->SoA", "real_aosoa": "real->AoSoA", "real_power": "real->power",
+    "aos_real": "AoS->real", "soa_real": "SoA->real", "aosoa_real": "AoSoA->real", "aos": "AoS", "aosoa": "AoSoA",
     "complex_aos": "complex AoS fused", "complex_soa": "complex SoA fused", "real": "real fused",
     "complex_aos_separate": "complex AoS separate", "complex_soa_separate": "complex SoA separate",
     "real_separate": "real separate",
@@ -49,6 +49,7 @@ def case_keys(kind, all_apis=False, convolve_baselines=False):
         cases = {("forward", "real_aos"), ("backward", "aos_real")}
         if all_apis:
             cases |= {("forward", "real_soa"), ("backward", "soa_real"), ("forward", "real_power")}
+            cases |= {("forward", "real_aosoa"), ("backward", "aosoa_real")}
             cases |= {("convolve", api) for api in ("complex_aos", "complex_soa", "real")}
             if convolve_baselines:
                 cases |= {("convolve", api + "_separate") for api in ("complex_aos", "complex_soa", "real")}
@@ -334,6 +335,7 @@ def parse_accuracy(output, kind, order, all_apis, threshold):
         expected.add(("zldsp_plan", "roundtrip", "aos"))
         if kind == "rfft":
             expected.add(("zldsp_plan", "convolve", "complex_aos"))
+            expected.add(("zldsp_plan", "roundtrip", "aosoa"))
     if seen != expected:
         raise ValueError(f"Accuracy case coverage mismatch; missing={expected - seen}, extra={seen - expected}")
     return rows
