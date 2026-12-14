@@ -322,9 +322,9 @@ namespace zlbenchmark {
         const auto check = [&](const F* input, const F* reference, const auto& transform) {
             AlignedVector<F> in(n + 2, guard), out(n + 2, guard);
             std::copy_n(input, n, in.begin() + 1);
-            const auto matches = [&](const AlignedVector<F>& buffer, const F* values) {
+            const auto matches = [&](const AlignedVector<F>& buffer, const F* samples) {
                 return buffer.front() == guard && buffer.back() == guard &&
-                    std::memcmp(buffer.data() + 1, values, n * sizeof(F)) == 0;
+                    std::memcmp(buffer.data() + 1, samples, n * sizeof(F)) == 0;
             };
             std::fill(scratch.begin(), scratch.end(), std::numeric_limits<F>::quiet_NaN());
             transform(in.data() + 1, out.data() + 1);
@@ -516,7 +516,7 @@ int main(int argc, char** argv) {
                             order, repetitions, seed));
 #ifdef ZLB_REAL_FFT
         reporter.report("zldsp_plan", "convolve", "complex_aos", zlbenchmark::check_plan_convolve(order, seed));
-        reporter.report("zldsp_plan", "roundtrip", "aosoa", zlbenchmark::check_aosoa(order, seed));
+        reporter.report("zldsp_plan", "soa_match", "aosoa", zlbenchmark::check_aosoa(order, seed));
 #endif
         return reporter.passed() ? 0 : 1;
 #endif

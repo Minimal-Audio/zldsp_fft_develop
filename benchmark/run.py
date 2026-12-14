@@ -15,7 +15,7 @@ from build_config import ALGOS, ROOT, build_benchmark, get_algo_list, run_comman
 
 TIME_TO_US = {"ns": 1e-3, "us": 1.0, "ms": 1e3, "s": 1e6}
 REQUIRED_SUBMODULES = ("google/benchmark", "google/highway")
-DIRECTIONS = ("forward", "backward", "convolve", "roundtrip")
+DIRECTIONS = ("forward", "backward", "convolve", "roundtrip", "soa_match")
 DEFAULT_MIN_TIME0 = 0.5
 DEFAULT_MIN_TIME1 = 5.0
 METRICS = {
@@ -335,7 +335,7 @@ def parse_accuracy(output, kind, order, all_apis, threshold):
         expected.add(("zldsp_plan", "roundtrip", "aos"))
         if kind == "rfft":
             expected.add(("zldsp_plan", "convolve", "complex_aos"))
-            expected.add(("zldsp_plan", "roundtrip", "aosoa"))
+            expected.add(("zldsp_plan", "soa_match", "aosoa"))
     if seen != expected:
         raise ValueError(f"Accuracy case coverage mismatch; missing={expected - seen}, extra={seen - expected}")
     return rows

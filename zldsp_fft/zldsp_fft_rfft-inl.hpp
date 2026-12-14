@@ -337,19 +337,11 @@ namespace zldsp::fft::HWY_NAMESPACE {
             if constexpr (std::is_same_v<InPtr, common::SoAPtr<const F>>) {
                 return buffers_overlap(in.real, state_.cfft_size + 1, out, rfft_size_) ||
                     buffers_overlap(in.imag, state_.cfft_size + 1, out, rfft_size_);
+            } else if constexpr (std::is_same_v<InPtr, common::AoSoAPtr<const F>>) {
+                return buffers_overlap(in.blocks, rfft_size_, out, rfft_size_);
             } else {
                 return buffers_overlap(in.interleaved, rfft_size_ + 2, out, rfft_size_);
             }
-        }
-
-        /**
-         * check whether an AoSoA RFFT input spectrum overlaps the real output
-         * @param in
-         * @param out
-         * @return true if input and output overlap
-         */
-        [[nodiscard]] bool backward_buffers_overlap(common::AoSoAPtr<const F> in, const F* out) const noexcept {
-            return buffers_overlap(in.blocks, rfft_size_, out, rfft_size_);
         }
 
         /**
@@ -510,8 +502,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
         }
 
         /**
-         * get the number of bins in one AoSoA block
-         * @return number of bins
+         * get the number of bins in one AoSoA block; it depends on the SIMD target and is smaller for short transforms
+         * @return SIMD width in F elements, capped at get_size() / 4 and at least one
          */
         [[nodiscard]] size_t get_aosoa_width() const noexcept {
             return plan_.get_aosoa_width();
@@ -520,7 +512,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
         /**
          * perform forward RFFT from real input to AoSoA output
          * @param in_buffer
-         * @param out_buffer
+         * @param out_buffer get_size() values: blocks of get_aosoa_width() real parts, then as many imaginary parts,
+         * with bins in natural order and Nyquist in the imaginary slot of DC
          */
         void forward_aosoa(const F* in_buffer, F* out_buffer) noexcept {
             plan_.forward_aosoa(in_buffer, out_buffer, get_scratch());
@@ -528,7 +521,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
 
         /**
          * perform backward RFFT from AoSoA input to real output
-         * @param in_buffer
+         * @param in_buffer get_size() values in the layout forward_aosoa writes
          * @param out_buffer
          */
         void backward_aosoa(const F* in_buffer, F* out_buffer) noexcept {
