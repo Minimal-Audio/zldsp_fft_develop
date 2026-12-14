@@ -250,7 +250,7 @@ namespace zlbenchmark {
         static constexpr const char* direction = Backward ? "backward" : "forward";
         static constexpr F output_scale = Backward ? rfft_backward_scale : F(1);
         static constexpr const char* api = Backward ? "aosoa_real" : "real_aosoa";
-        // Older revisions lack the API: they still build, and fail only when this case is requested.
+        // Older revisions lack the API: they still build, and the comparison harness skips this case.
         static constexpr bool available = requires(FFT& f, F* x) { f.forward_aosoa(x, x); };
         FFT fft;
         AlignedVector<F> time;
@@ -264,7 +264,7 @@ namespace zlbenchmark {
         }
         size_t aosoa_width() const {
             if constexpr (available) return fft.get_aosoa_width();
-            else throw std::runtime_error("AoSoA API is unavailable in this revision");
+            else throw UnavailableApi("AoSoA");
         }
         void reset() {
             if constexpr (Backward) spectrum.assign(original);
@@ -330,11 +330,11 @@ namespace zlbenchmark {
         void execute_to(F* output) {
             if constexpr (Fused) {
                 // Keep historical revisions buildable by the comparison harness;
-                // requesting a new API from an old revision fails explicitly.
+                // it skips an API that an old revision lacks.
                 if constexpr (requires { fft.convolve(time.data(), kernel_data(), output); }) {
                     fft.convolve(time.data(), kernel_data(), output);
                 } else {
-                    throw std::runtime_error("convolve API is unavailable in this revision");
+                    throw UnavailableApi("convolve");
                 }
             } else {
                 namespace hn = hwy::HWY_STATIC_NAMESPACE;

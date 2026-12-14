@@ -65,7 +65,7 @@ python3 benchmark/run.py compare cfft 5 20 --repeats 6
 python3 benchmark/run.py compare rfft 5 20 --apis --current HEAD --previous HEAD^
 ```
 
-Alternates `--current` (default `HEAD`) and `--previous` (default `HEAD^`) across `--repeats` paired runs, reporting median times, speedup ratios (`> 1` is faster), percentage changes, and MAD.
+Alternates `--current` (default `HEAD`) and `--previous` (default `HEAD^`) across `--repeats` paired runs, reporting median times, speedup ratios (`> 1` is faster), percentage changes, and MAD. With `--apis`, an API that either revision lacks is skipped and listed after the results.
 
 ### Supported Backends
 

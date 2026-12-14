@@ -21,6 +21,12 @@ namespace zlbenchmark {
         using std::runtime_error::runtime_error;
     };
 
+    // An older revision in a commit comparison can lack an API the harness measures.
+    class UnavailableApi : public std::runtime_error {
+    public:
+        using std::runtime_error::runtime_error;
+    };
+
     template <typename T, size_t Alignment = 64>
     struct AlignedAllocator {
         using value_type = T;

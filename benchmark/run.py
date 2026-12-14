@@ -16,6 +16,7 @@ from build_config import ALGOS, ROOT, build_benchmark, get_algo_list, run_comman
 TIME_TO_US = {"ns": 1e-3, "us": 1.0, "ms": 1e3, "s": 1e6}
 REQUIRED_SUBMODULES = ("google/benchmark", "google/highway")
 DIRECTIONS = ("forward", "backward", "convolve", "roundtrip", "soa_match")
+UNAVAILABLE_API = "unavailable API:"
 DEFAULT_MIN_TIME0 = 0.5
 DEFAULT_MIN_TIME1 = 5.0
 METRICS = {
@@ -79,7 +80,7 @@ def parse_throughput(data, kind, n0, n1, all_apis=False):
             raise ValueError(f"Unexpected benchmark case: {key}")
         if entry.get("error_occurred"):
             reason = entry.get("error_message", "benchmark failed")
-            if not reason.startswith("unsupported size:"):
+            if not reason.startswith(("unsupported size:", UNAVAILABLE_API)):
                 raise RuntimeError(f"{key}: {reason}")
             skipped[key] = reason
             continue
@@ -420,8 +421,14 @@ def export_revision(repo, revision, destination, temp_root, harness):
             shutil.copy2(source, destination / "benchmark" / source.name)
 
 
-def summarize_pairs(current_runs, previous_runs):
+def unavailable_apis(runs):
+    return {(row["direction"], row["api"], label) for label, revision_runs in runs.items()
+            for rows in revision_runs for row in rows if row.get("reason", "").startswith(UNAVAILABLE_API)}
+
+
+def summarize_pairs(current_runs, previous_runs, excluded):
     def index(rows):
+        rows = [row for row in rows if (row["direction"], row["api"]) not in excluded]
         if any(row["status"] != "measured" for row in rows):
             raise ValueError("Commit comparisons require measured results for every case")
         return {(row["order"], row["direction"], row["api"]): row for row in rows}
@@ -487,11 +494,15 @@ def compare(args):
                 runs[label].append(run_throughput(executables[label], kind, args.n0, args.n1,
                                                  args.apis, repeats=1,
                                                  min_time0=args.min_time0, min_time1=args.min_time1))
-    summary = summarize_pairs(runs["current"], runs["previous"])
+    # Compare only the APIs both revisions have; any other skipped case is still an error.
+    unavailable = sorted(unavailable_apis(runs))
+    summary = summarize_pairs(runs["current"], runs["previous"], {(direction, api) for direction, api, _ in unavailable})
     print(f"{'Order':>5} {'Direction':<9} {'API':<12} {'Current us':>12} {'Previous us':>12} {'Ratio':>9} {'Change':>9} {'MAD':>9}")
     for row in summary:
         print(f"{row['order']:>5} {row['direction']:<9} {row['api']:<12} {row['current_us']:12.6f} "
               f"{row['previous_us']:12.6f} {row['throughput_ratio']:9.4f} {row['change_percent']:+8.2f}% {row['mad_percent']:8.2f}%")
+    for direction, api, label in unavailable:
+        print(f"SKIP {direction}/{api}: not available in {label}")
     if repository_snapshot(ROOT) != initial:
         raise RuntimeError("Repository state changed during the comparison")
     save_results(args, kind, "commit_comparison", summary, revisions=revisions, runs=runs,

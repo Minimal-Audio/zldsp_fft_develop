@@ -160,6 +160,9 @@ namespace zlbenchmark {
         catch (const UnsupportedSize& error) {
             state.SkipWithError((std::string("unsupported size: ") + error.what()).c_str());
         }
+        catch (const UnavailableApi& error) {
+            state.SkipWithError((std::string("unavailable API: ") + error.what()).c_str());
+        }
         catch (const std::exception& error) {
             throughput_failed = true;
             state.SkipWithError(error.what());
