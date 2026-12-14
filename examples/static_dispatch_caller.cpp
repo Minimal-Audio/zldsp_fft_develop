@@ -72,6 +72,13 @@ void run_rfft(FFT& rfft, const std::size_t order, Scratch... scratch) {
     // RFFT forward squared magnitude
     rfft.forward_sqr_mag(real_input.data(), real_output_real.data(), scratch...);
 
+    // blocks of rfft.get_aosoa_width() real parts, then as many imaginary parts
+    std::vector<F> real_output_aosoa(fft_size);
+    // RFFT forward AoSoA
+    rfft.forward_aosoa(real_input.data(), real_output_aosoa.data(), scratch...);
+    // RFFT backward AoSoA
+    rfft.backward_aosoa(real_output_aosoa.data(), real_input.data(), scratch...);
+
     const F scale = F(2) / static_cast<F>(fft_size);
     const std::vector<Complex> kernel_aos(fft_size / 2 + 1, Complex{scale, F(0)});
     const std::vector<F> kernel_real(fft_size / 2 + 1, scale);

@@ -472,6 +472,201 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             execute_rfft_forward_sqr_mag_post_internal(d, in, out, cfft_order, w);
         });
     }
+
+    /**
+     * shift bins up by one lane across two consecutive vectors
+     * @tparam D
+     * @tparam V
+     * @param d
+     * @param prev
+     * @param cur
+     * @return [prev[L - 1], cur[0], ..., cur[L - 2]]
+     */
+    template <typename D, typename V>
+    HWY_INLINE V ZLDSP_FFT_VECTORCALL shift_rfft_bins_up(D d, V prev, V cur) noexcept {
+        static constexpr size_t lanes = hn::MaxLanes(d);
+        if constexpr (lanes == 1) {
+            return prev;
+        } else if constexpr (D{}.MaxBytes() == 32) {
+            // CombineShiftRightLanes works within 128-bit halves
+            return hn::CombineShiftRightLanes<lanes / 2 - 1>(d, cur, hn::ConcatLowerUpper(d, cur, prev));
+        } else {
+            return hn::CombineShiftRightLanes<lanes - 1>(d, cur, prev);
+        }
+    }
+
+    /**
+     * shift bins down by one lane across two consecutive vectors
+     * @tparam D
+     * @tparam V
+     * @param d
+     * @param cur
+     * @param next
+     * @return [cur[1], ..., cur[L - 1], next[0]]
+     */
+    template <typename D, typename V>
+    HWY_INLINE V ZLDSP_FFT_VECTORCALL shift_rfft_bins_down(D d, V cur, V next) noexcept {
+        static constexpr size_t lanes = hn::MaxLanes(d);
+        if constexpr (lanes == 1) {
+            return next;
+        } else if constexpr (D{}.MaxBytes() == 32) {
+            // CombineShiftRightLanes works within 128-bit halves
+            return hn::CombineShiftRightLanes<1>(d, hn::ConcatLowerUpper(d, next, cur), cur);
+        } else {
+            return hn::CombineShiftRightLanes<1>(d, next, cur);
+        }
+    }
+
+    /**
+     * execute RFFT forward post-processing into AoSoA bins, with a given SIMD tag;
+     * the high blocks match the AoSoA blocks, while the low blocks start at bin one and are shifted up by one lane
+     * @tparam D
+     * @tparam F
+     * @param d
+     * @param in
+     * @param out 2 * cfft_size values
+     * @param cfft_order
+     * @param w
+     */
+    template <typename D, typename F>
+    HWY_INLINE void execute_rfft_forward_aosoa_post_internal(D d, SoAPtr<F> in, AoSoAPtr<F> out,
+                                                             const size_t cfft_order,
+                                                             const F* HWY_RESTRICT w) noexcept {
+        const size_t cfft_size = static_cast<size_t>(1) << cfft_order;
+        static constexpr size_t lanes = hn::MaxLanes(d);
+
+        const F dc = in.real[0] + in.imag[0];
+        const F nyquist = in.real[0] - in.imag[0];
+        // the first low block rewrites both, but a single-bin CFFT has no blocks
+        out.blocks[0] = dc;
+        out.blocks[lanes] = nyquist;
+        auto xr_prev = hn::Set(d, dc);
+        auto xi_prev = hn::Set(d, nyquist);
+
+        const size_t num_blocks = (cfft_size >> 1) / lanes;
+        for (size_t b = 0; b < num_blocks; ++b) {
+            const size_t k = b * lanes + 1;
+            const size_t mirror = cfft_size - k - lanes + 1;
+
+            const auto r1 = hn::LoadU(d, in.real + k);
+            const auto i1 = hn::LoadU(d, in.imag + k);
+            const auto r2 = reverse_rfft_bins(d, hn::LoadU(d, in.real + mirror));
+            const auto i2 = reverse_rfft_bins(d, hn::LoadU(d, in.imag + mirror));
+
+            const auto wc = hn::Load(d, &w[b * lanes * 2]);
+            const auto ws = hn::Load(d, &w[b * lanes * 2 + lanes]);
+            const auto si = hn::Add(i1, i2);
+            const auto dr = hn::Sub(r1, r2);
+
+            const auto xr_k = hn::NegMulAdd(dr, ws, hn::MulAdd(si, wc, r1));
+            const auto xi_k = hn::NegMulAdd(dr, wc, hn::NegMulAdd(si, ws, i1));
+            const auto xr_mirror = hn::MulAdd(dr, ws, hn::NegMulAdd(si, wc, r2));
+            const auto xi_mirror = hn::NegMulAdd(dr, wc, hn::NegMulAdd(si, ws, i2));
+
+            F* const low = out.blocks + 2 * b * lanes;
+            hn::StoreU(shift_rfft_bins_up(d, xr_prev, xr_k), d, low);
+            hn::StoreU(shift_rfft_bins_up(d, xi_prev, xi_k), d, low + lanes);
+            xr_prev = xr_k;
+            xi_prev = xi_k;
+
+            // the last high block also holds the center bin
+            F* const high = out.blocks + 2 * mirror;
+            hn::StoreU(reverse_rfft_bins(d, xr_mirror), d, high);
+            hn::StoreU(reverse_rfft_bins(d, xi_mirror), d, high + lanes);
+        }
+    }
+
+    /**
+     * execute RFFT forward post-processing into AoSoA bins
+     * @tparam F
+     * @param in
+     * @param out
+     * @param cfft_order
+     * @param w
+     */
+    template <typename F>
+    HWY_INLINE void execute_rfft_forward_post(SoAPtr<F> in, AoSoAPtr<F> out, const size_t cfft_order,
+                                              const F* HWY_RESTRICT w) noexcept {
+        dispatch_rfft_tag<F>(cfft_order, [&](auto d) HWY_ATTR {
+            execute_rfft_forward_aosoa_post_internal(d, in, out, cfft_order, w);
+        });
+    }
+
+    /**
+     * execute RFFT backward pre-processing from AoSoA bins, with a given SIMD tag;
+     * the low blocks are shifted down by one lane, so each pairs bins k with M - k as in the other layouts
+     * @tparam D
+     * @tparam F
+     * @param d
+     * @param in 2 * cfft_size values
+     * @param out
+     * @param cfft_order
+     * @param w
+     */
+    template <typename D, typename F>
+    HWY_INLINE void execute_rfft_backward_aosoa_pre_internal(D d, AoSoAPtr<const F> in, SoAPtr<F> out,
+                                                             const size_t cfft_order,
+                                                             const F* HWY_RESTRICT w) noexcept {
+        const size_t cfft_size = static_cast<size_t>(1) << cfft_order;
+        static constexpr size_t lanes = hn::MaxLanes(d);
+
+        const F dc = in.blocks[0];
+        const F nyquist = in.blocks[lanes];
+        out.real[0] = (dc + nyquist) * static_cast<F>(0.5);
+        out.imag[0] = (dc - nyquist) * static_cast<F>(0.5);
+
+        auto r_cur = hn::LoadU(d, in.blocks);
+        auto i_cur = hn::LoadU(d, in.blocks + lanes);
+
+        const size_t num_blocks = (cfft_size >> 1) / lanes;
+        for (size_t b = 0; b < num_blocks; ++b) {
+            const size_t k = b * lanes + 1;
+            const size_t mirror = cfft_size - k - lanes + 1;
+
+            const F* const next = in.blocks + 2 * (b + 1) * lanes;
+            const auto r_next = hn::LoadU(d, next);
+            const auto i_next = hn::LoadU(d, next + lanes);
+            const auto r1 = shift_rfft_bins_down(d, r_cur, r_next);
+            const auto i1 = shift_rfft_bins_down(d, i_cur, i_next);
+            r_cur = r_next;
+            i_cur = i_next;
+
+            const F* const high = in.blocks + 2 * mirror;
+            const auto r2 = reverse_rfft_bins(d, hn::LoadU(d, high));
+            const auto i2 = reverse_rfft_bins(d, hn::LoadU(d, high + lanes));
+
+            const auto wc = hn::Load(d, &w[b * lanes * 2]);
+            const auto ws = hn::Load(d, &w[b * lanes * 2 + lanes]);
+            const auto si = hn::Add(i1, i2);
+            const auto dr = hn::Sub(r1, r2);
+
+            const auto zr_k = hn::NegMulAdd(dr, ws, hn::NegMulAdd(si, wc, r1));
+            const auto zi_k = hn::MulAdd(dr, wc, hn::NegMulAdd(si, ws, i1));
+            const auto zr_mirror = hn::MulAdd(dr, ws, hn::MulAdd(si, wc, r2));
+            const auto zi_mirror = hn::MulAdd(dr, wc, hn::NegMulAdd(si, ws, i2));
+
+            hn::StoreU(zr_k, d, out.real + k);
+            hn::StoreU(zi_k, d, out.imag + k);
+            hn::StoreU(reverse_rfft_bins(d, zr_mirror), d, out.real + mirror);
+            hn::StoreU(reverse_rfft_bins(d, zi_mirror), d, out.imag + mirror);
+        }
+    }
+
+    /**
+     * execute RFFT backward pre-processing from AoSoA bins
+     * @tparam F
+     * @param in
+     * @param out
+     * @param cfft_order
+     * @param w
+     */
+    template <typename F>
+    HWY_INLINE void execute_rfft_backward_pre(AoSoAPtr<const F> in, SoAPtr<F> out, const size_t cfft_order,
+                                              const F* HWY_RESTRICT w) noexcept {
+        dispatch_rfft_tag<F>(cfft_order, [&](auto d) HWY_ATTR {
+            execute_rfft_backward_aosoa_pre_internal(d, in, out, cfft_order, w);
+        });
+    }
 }
 
 HWY_AFTER_NAMESPACE();

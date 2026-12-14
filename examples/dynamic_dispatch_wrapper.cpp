@@ -89,6 +89,18 @@ namespace zldsp_fft_example::HWY_NAMESPACE {
             rfft_.forward_sqr_mag(input, output);
         }
 
+        std::size_t get_aosoa_width() const noexcept override {
+            return rfft_.get_aosoa_width();
+        }
+
+        void forward_aosoa(const F* input, F* output) noexcept override {
+            rfft_.forward_aosoa(input, output);
+        }
+
+        void backward_aosoa(const F* input, F* output) noexcept override {
+            rfft_.backward_aosoa(input, output);
+        }
+
         void convolve(const F* input, const Complex<F>* spectrum, F* output) noexcept override {
             rfft_.convolve(input, spectrum, output);
         }
@@ -199,6 +211,18 @@ namespace zldsp_fft_example::HWY_NAMESPACE {
 
         void forward_sqr_mag(const F* input, F* output, std::span<F> scratch) const noexcept override {
             plan_.forward_sqr_mag(input, output, scratch);
+        }
+
+        std::size_t get_aosoa_width() const noexcept override {
+            return plan_.get_aosoa_width();
+        }
+
+        void forward_aosoa(const F* input, F* output, std::span<F> scratch) const noexcept override {
+            plan_.forward_aosoa(input, output, scratch);
+        }
+
+        void backward_aosoa(const F* input, F* output, std::span<F> scratch) const noexcept override {
+            plan_.backward_aosoa(input, output, scratch);
         }
 
         void convolve(const F* input, const Complex<F>* spectrum, F* output,

@@ -91,6 +91,32 @@ namespace zldsp::fft {
         }
 
         /**
+         * get the number of bins in one AoSoA block
+         * @return number of bins
+         */
+        [[nodiscard]] size_t get_aosoa_width() const noexcept {
+            return impl_.get_aosoa_width();
+        }
+
+        /**
+         * perform forward RFFT from real input to AoSoA output
+         * @param in_buffer
+         * @param out_buffer
+         */
+        void forward_aosoa(const F* in_buffer, F* out_buffer) noexcept {
+            impl_.forward_aosoa(in_buffer, out_buffer);
+        }
+
+        /**
+         * perform backward RFFT from AoSoA input to real output
+         * @param in_buffer
+         * @param out_buffer
+         */
+        void backward_aosoa(const F* in_buffer, F* out_buffer) noexcept {
+            impl_.backward_aosoa(in_buffer, out_buffer);
+        }
+
+        /**
          * perform RFFT convolution with AoS spectrum
          * @param in_buffer
          * @param spectrum
