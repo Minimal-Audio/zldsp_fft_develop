@@ -63,6 +63,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         }
     };
 
+    // AoSoA [r0 ... rL-1] [i0 ... iL-1] [rL ...], an RFFT spectrum with Nyquist in the place of i0;
+    // it has no shift(), as L depends on the SIMD tag and only whole blocks are addressable
+    template <typename F>
+    struct AoSoAPtr {
+        F* HWY_RESTRICT blocks;
+    };
+
     // AoSoA scratch alternates vectors [r0 ... rL-1] [i0 ... iL-1]
     // backward transforms exchange real and imaginary components on entry and exit
 

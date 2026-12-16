@@ -91,6 +91,33 @@ namespace zldsp::fft {
         }
 
         /**
+         * get the number of bins in one AoSoA block; it depends on the SIMD target and is smaller for short transforms
+         * @return SIMD width in F elements, capped at get_size() / 4 and at least one
+         */
+        [[nodiscard]] size_t get_aosoa_width() const noexcept {
+            return impl_.get_aosoa_width();
+        }
+
+        /**
+         * perform forward RFFT from real input to AoSoA output
+         * @param in_buffer
+         * @param out_buffer get_size() values: blocks of get_aosoa_width() real parts, then as many imaginary parts,
+         * with bins in natural order and Nyquist in the imaginary slot of DC
+         */
+        void forward_aosoa(const F* in_buffer, F* out_buffer) noexcept {
+            impl_.forward_aosoa(in_buffer, out_buffer);
+        }
+
+        /**
+         * perform backward RFFT from AoSoA input to real output
+         * @param in_buffer get_size() values in the layout forward_aosoa writes
+         * @param out_buffer
+         */
+        void backward_aosoa(const F* in_buffer, F* out_buffer) noexcept {
+            impl_.backward_aosoa(in_buffer, out_buffer);
+        }
+
+        /**
          * perform RFFT convolution with AoS spectrum
          * @param in_buffer
          * @param spectrum

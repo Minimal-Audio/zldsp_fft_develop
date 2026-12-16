@@ -103,6 +103,33 @@ namespace zlbenchmark {
         }
     };
 
+    // RFFT bins in blocks of width real parts then width imaginary parts, with Nyquist in DC's imaginary slot.
+    class AoSoABuffer {
+        size_t width_;
+        AlignedVector<F> values_;
+
+        size_t index(size_t k) const { return 2 * k - k % width_; }
+
+    public:
+        AoSoABuffer(size_t n, size_t width) : width_(width), values_(n, std::numeric_limits<F>::quiet_NaN()) {}
+        F* data() { return values_.data(); }
+        const F* data() const { return values_.data(); }
+        size_t size() const { return values_.size() / 2 + 1; }
+        C operator[](size_t k) const {
+            if (k == 0) return C(values_[0], 0);
+            if (k + 1 == size()) return C(values_[width_], 0);
+            return C(values_[index(k)], values_[index(k) + width_]);
+        }
+        void assign(const AlignedVector<C>& values) {
+            for (size_t k = 0; k + 1 < size(); ++k) {
+                values_[index(k)] = values[k].real();
+                values_[index(k) + width_] = values[k].imag();
+            }
+            values_[width_] = values.back().real();
+        }
+        bool is_finite() const { return all_finite(values_); }
+    };
+
 #ifdef ZLB_ALL_APIS
     // Adapt a plan to the accuracy cases, filling scratch with NaNs before each transform.
     template <typename Plan>
@@ -216,6 +243,52 @@ namespace zlbenchmark {
         }
     };
 
+    template <bool Backward, typename FFT = RFFTClass>
+    struct RfftAoSoACase {
+        static constexpr bool backward = Backward, real = true, magnitude = false;
+        static constexpr bool convolution = false;
+        static constexpr const char* direction = Backward ? "backward" : "forward";
+        static constexpr F output_scale = Backward ? rfft_backward_scale : F(1);
+        static constexpr const char* api = Backward ? "aosoa_real" : "real_aosoa";
+        // Older revisions lack the API: they still build, and the comparison harness skips this case.
+        static constexpr bool available = requires(FFT& f, F* x) { f.forward_aosoa(x, x); };
+        FFT fft;
+        AlignedVector<F> time;
+        AoSoABuffer spectrum;
+        AlignedVector<C> original;
+
+        explicit RfftAoSoACase(int order) : fft(order), time(fft_size(order), std::numeric_limits<F>::quiet_NaN()),
+            spectrum(time.size(), aosoa_width()) {
+            original = make_input(time.size(), true, Backward, 5, 42);
+            reset();
+        }
+        size_t aosoa_width() const {
+            if constexpr (available) return fft.get_aosoa_width();
+            else throw UnavailableApi("AoSoA");
+        }
+        void reset() {
+            if constexpr (Backward) spectrum.assign(original);
+            else for (size_t i = 0; i < time.size(); ++i) time[i] = original[i].real();
+        }
+        void execute() {
+            if constexpr (available) {
+                if constexpr (Backward) fft.backward_aosoa(spectrum.data(), time.data());
+                else fft.forward_aosoa(time.data(), spectrum.data());
+            }
+        }
+        bool input_unchanged() const {
+            for (size_t i = 0; i < original.size(); ++i) {
+                if constexpr (Backward) { if (spectrum[i] != original[i]) return false; }
+                else if (time[i] != original[i].real()) return false;
+            }
+            return true;
+        }
+        F* output_data() { return Backward ? time.data() : spectrum.data(); }
+        bool output_finite() const { return Backward ? all_finite(time) : spectrum.is_finite(); }
+        size_t output_size() const { return Backward ? time.size() : spectrum.size(); }
+        C output(size_t i) const { return Backward ? C(time[i], 0) : spectrum[i]; }
+    };
+
     enum class ConvolveLayout { kComplexAoS, kComplexSoA, kReal };
 
     template <ConvolveLayout Layout, bool Fused = true, typename FFT = RFFTClass>
@@ -257,11 +330,11 @@ namespace zlbenchmark {
         void execute_to(F* output) {
             if constexpr (Fused) {
                 // Keep historical revisions buildable by the comparison harness;
-                // requesting a new API from an old revision fails explicitly.
+                // it skips an API that an old revision lacks.
                 if constexpr (requires { fft.convolve(time.data(), kernel_data(), output); }) {
                     fft.convolve(time.data(), kernel_data(), output);
                 } else {
-                    throw std::runtime_error("convolve API is unavailable in this revision");
+                    throw UnavailableApi("convolve");
                 }
             } else {
                 namespace hn = hwy::HWY_STATIC_NAMESPACE;
@@ -346,6 +419,8 @@ namespace zlbenchmark {
 #ifdef ZLB_ALL_APIS
         visit.template operator()<RfftCase<false, true>>();
         visit.template operator()<RfftCase<true, true>>();
+        visit.template operator()<RfftAoSoACase<false>>();
+        visit.template operator()<RfftAoSoACase<true>>();
         visit.template operator()<RfftCase<false, false, true>>();
         visit.template operator()<ConvolveCase<ConvolveLayout::kComplexAoS>>();
         visit.template operator()<ConvolveCase<ConvolveLayout::kComplexSoA>>();

@@ -65,6 +65,9 @@ namespace zldsp_fft_example {
         virtual void backward(const Complex<F>* input, F* output) noexcept = 0;
         virtual void backward(ConstSoA<F> input, F* output) noexcept = 0;
         virtual void forward_sqr_mag(const F* input, F* output) noexcept = 0;
+        [[nodiscard]] virtual std::size_t get_aosoa_width() const noexcept = 0;
+        virtual void forward_aosoa(const F* input, F* output) noexcept = 0;
+        virtual void backward_aosoa(const F* input, F* output) noexcept = 0;
         virtual void convolve(const F* input, const Complex<F>* spectrum, F* output) noexcept = 0;
         virtual void convolve(const F* input, ConstSoA<F> spectrum, F* output) noexcept = 0;
         virtual void convolve(const F* input, const F* spectrum, F* output) noexcept = 0;
@@ -129,6 +132,9 @@ namespace zldsp_fft_example {
         virtual void backward(const Complex<F>* input, F* output, std::span<F> scratch) const noexcept = 0;
         virtual void backward(ConstSoA<F> input, F* output, std::span<F> scratch) const noexcept = 0;
         virtual void forward_sqr_mag(const F* input, F* output, std::span<F> scratch) const noexcept = 0;
+        [[nodiscard]] virtual std::size_t get_aosoa_width() const noexcept = 0;
+        virtual void forward_aosoa(const F* input, F* output, std::span<F> scratch) const noexcept = 0;
+        virtual void backward_aosoa(const F* input, F* output, std::span<F> scratch) const noexcept = 0;
         virtual void convolve(const F* input, const Complex<F>* spectrum, F* output,
                               std::span<F> scratch) const noexcept = 0;
         virtual void convolve(const F* input, ConstSoA<F> spectrum, F* output,

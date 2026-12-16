@@ -289,6 +289,59 @@ namespace zlbenchmark {
         }
         return {};
     }
+
+    // AoSoA changes only where bins are stored, so both directions must match SoA bit for bit: for RFFT and
+    // RFFTPlan, out of place and in place. Offset buffers and guards catch alignment and boundary mistakes.
+    Errors check_aosoa(int order, unsigned seed) {
+        const size_t n = fft_size(order), bins = n / 2 + 1;
+        const F guard = F(12345);
+        RFFTClass rfft(order);
+        const zldsp::fft::RFFTPlan<F> plan(order);
+        hwy::AlignedVector<F> scratch(plan.get_scratch_size());
+        const std::span<F> scratch_span(scratch);
+        if (rfft.get_aosoa_width() != plan.get_aosoa_width())
+            throw std::runtime_error("RFFT and RFFTPlan must report the same AoSoA width");
+
+        const auto time = make_input(n, true, false, 5, seed);
+        AlignedVector<F> real_time(n), real_output(n);
+        for (size_t i = 0; i < n; ++i)
+            real_time[i] = time[i].real();
+        ComplexBuffer<true> soa(bins);
+        AoSoABuffer expected(n, plan.get_aosoa_width()), spectrum(n, plan.get_aosoa_width());
+        rfft.forward(real_time.data(), soa.data());
+        AlignedVector<C> values(bins);
+        for (size_t k = 0; k < bins; ++k)
+            values[k] = soa[k];
+        expected.assign(values);
+
+        values = make_input(n, true, true, 5, seed + 1);
+        soa.assign(values);
+        spectrum.assign(values);
+        rfft.backward(soa.data(), real_output.data());
+
+        const auto check = [&](const F* input, const F* reference, const auto& transform) {
+            AlignedVector<F> in(n + 2, guard), out(n + 2, guard);
+            std::copy_n(input, n, in.begin() + 1);
+            const auto matches = [&](const AlignedVector<F>& buffer, const F* samples) {
+                return buffer.front() == guard && buffer.back() == guard &&
+                    std::memcmp(buffer.data() + 1, samples, n * sizeof(F)) == 0;
+            };
+            std::fill(scratch.begin(), scratch.end(), std::numeric_limits<F>::quiet_NaN());
+            transform(in.data() + 1, out.data() + 1);
+            if (!matches(out, reference) || !matches(in, input))
+                throw std::runtime_error("AoSoA transform must match SoA and keep its input");
+            transform(in.data() + 1, in.data() + 1);
+            if (!matches(in, reference))
+                throw std::runtime_error("in-place AoSoA transform must match SoA");
+        };
+        check(real_time.data(), expected.data(), [&](const F* in, F* out) { rfft.forward_aosoa(in, out); });
+        check(spectrum.data(), real_output.data(), [&](const F* in, F* out) { rfft.backward_aosoa(in, out); });
+        check(real_time.data(), expected.data(),
+              [&](const F* in, F* out) { plan.forward_aosoa(in, out, scratch_span); });
+        check(spectrum.data(), real_output.data(),
+              [&](const F* in, F* out) { plan.backward_aosoa(in, out, scratch_span); });
+        return {};
+    }
 #endif
 
     template <typename RealFFT = RFFTClass, typename ComplexFFT = CFFTClass>
@@ -463,6 +516,7 @@ int main(int argc, char** argv) {
                             order, repetitions, seed));
 #ifdef ZLB_REAL_FFT
         reporter.report("zldsp_plan", "convolve", "complex_aos", zlbenchmark::check_plan_convolve(order, seed));
+        reporter.report("zldsp_plan", "soa_match", "aosoa", zlbenchmark::check_aosoa(order, seed));
 #endif
         return reporter.passed() ? 0 : 1;
 #endif

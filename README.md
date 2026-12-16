@@ -22,7 +22,7 @@ python3 benchmark/run.py <accuracy|throughput|compare> <cfft|rfft> <n0> <n1> [op
 
 - `--double`: Use `double` precision (default: `float`).
 - `--avx2` / `--sse2`: Select x86 SIMD target (default: SSE4.2 on x86; ARM uses NEON).
-- `--apis`: Test all `zldsp::fft` layouts and APIs (AoS/SoA, `forward_sqr_mag`, RFFT `convolve`).
+- `--apis`: Test all `zldsp::fft` layouts and APIs (AoS/SoA, RFFT AoSoA, `forward_sqr_mag`, RFFT `convolve`).
 - `--repeats <k>`: Repetitions for random accuracy signals (`3`), throughput timings (`3`), or paired comparisons (`6`).
 - `--artifacts-dir <dir>`: Build/temp directory (default: `<repo>/build_fft`, or system temp directory for `compare`).
 - `--json <file>`: Write structured results to JSON.
@@ -39,7 +39,7 @@ python3 -m unittest discover -s benchmark -p test_flint_reference.py -v
 ```
 
 - **Library accuracy (default)**: Streams exact `binary64` samples from `fftw3_estimate`, `kfr`, and `zldsp` to compare against arbitrary-precision FLINT/Arb DFTs (`192`/`384`/`768`-bit ball arithmetic with relative uncertainty `<= min(2^-80, threshold/1024)`), and checks normalized round trips (`1/N` for CFFT; `2/N` for `zldsp` RFFT since backward scales by `N/2`).
-- **API consistency (`--apis`)**: Validates all `zldsp` AoS/SoA layouts, `forward_sqr_mag`, and `convolve` overloads against the AoS reference path and small direct DFTs.
+- **API consistency (`--apis`)**: Validates all `zldsp` AoS/SoA/AoSoA layouts, `forward_sqr_mag`, and `convolve` overloads against the AoS reference path and small direct DFTs. AoSoA must also match SoA bit for bit.
 - **Metrics**: Reports worst relative RMSE and max absolute error (conservative upper bounds including reference uncertainty in library mode) across deterministic and random signals; fails above `--threshold` (`2e-5` for `float`, `2e-12` for `double`).
 
 ### Throughput
@@ -65,7 +65,7 @@ python3 benchmark/run.py compare cfft 5 20 --repeats 6
 python3 benchmark/run.py compare rfft 5 20 --apis --current HEAD --previous HEAD^
 ```
 
-Alternates `--current` (default `HEAD`) and `--previous` (default `HEAD^`) across `--repeats` paired runs, reporting median times, speedup ratios (`> 1` is faster), percentage changes, and MAD.
+Alternates `--current` (default `HEAD`) and `--previous` (default `HEAD^`) across `--repeats` paired runs, reporting median times, speedup ratios (`> 1` is faster), percentage changes, and MAD. With `--apis`, an API that either revision lacks is skipped and listed after the results.
 
 ### Supported Backends
 
@@ -144,6 +144,23 @@ See [`dynamic_dispatch_wrapper.hpp`](https://github.com/ZL-Audio/zldsp_fft_devel
 
 > [!IMPORTANT]
 > MSVC **may** cause **severe performance degradation** when the dispatch target is AVX2 and the baseline is SSE2. Benchmark throughput before using MSVC dynamic dispatch, or use `clang-cl` instead.
+
+### AoSoA Spectra
+
+`RFFT` and `RFFTPlan` can also write and read a spectrum as AoSoA: one SIMD vector of real parts, then one of the matching imaginary parts. Code that multiplies many spectra per transform, such as partitioned convolution, can then load whole vectors from a single stream.
+
+```cpp
+const size_t width = rfft.get_aosoa_width();
+rfft.forward_aosoa(input, spectrum);
+for (size_t b = 0; b < rfft.get_size(); b += 2 * width) {
+    // spectrum[b ... b + width - 1] holds real parts, the next width values the matching imaginary parts
+}
+rfft.backward_aosoa(spectrum, output);
+```
+
+- **Layout**: `get_size()` values, with bins in natural order. Nyquist takes DC's imaginary slot, `spectrum[width]`, so a spectral product handles the first block's first lane separately.
+- **Width**: The SIMD width of `F` on the plan's target, capped at `get_size() / 4` (minimum `1`). With dynamic dispatch it depends on the selected target, so query it rather than assume it.
+- **Results**: Bit-identical to SoA, with the same `N/2` backward scaling. Input and output may be the same buffer.
 
 ### Shared Plans and Scratch Requirements
 
